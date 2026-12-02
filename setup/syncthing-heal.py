@@ -1,23 +1,7 @@
 #!/usr/bin/env python3
-"""Syncthing 자가 복구 감시.
-
-사무실 내부망은 기기 자동 발견(브로드캐스트)이 막혀 있어 상대 기기 주소를
-정적으로 등록해두는데, 그 주소가 DHCP라 바뀌면 연결이 조용히 끊기고 자동
-복구가 안 된다. 이 스크립트는 launchd로 몇 분 간격 실행되어:
-  1. 지금 끊긴 등록 기기가 있는지 확인하고, 없으면 아무 것도 안 하고 종료.
-  2. 있으면 내부망을 22000 포트로 스캔해 열린 호스트를 찾고, 그 후보들을
-     끊긴 기기의 접속 주소로 임시 등록한 뒤 실제 연결이 성립하는지로 신원을
-     확인한다. Syncthing은 등록된 장치 ID와 인증서가 일치하는 상대하고만
-     연결을 맺으므로, 연결 성립 여부 자체가 곧 검증이다 (틀린 후보는 그냥
-     연결이 안 될 뿐 부작용이 없다).
-     -- macOS 기본 /usr/bin/python3(LibreSSL)은 Syncthing이 쓰는 Ed25519
-     인증서로 TLS 핸드셰이크 자체가 안 되어(TLSV1_ALERT_PROTOCOL_VERSION),
-     여기서 TLS 인증서로 장치 ID를 직접 계산하는 방식은 launchd 환경에서
-     쓸 수 없다. 그 계산 코드는 --scan 디버그 출력에만 "가능하면" 참고용으로
-     남겨둔다.
-표준 라이브러리만 사용 (macOS 기본 /usr/bin/python3, 3.9 호환).
-"""
+"""Syncthing 연결 복구와 썬더볼트·이더넷 우선 전환. Python 3.9 호환."""
 import base64
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -31,6 +15,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit, unquote
 from concurrent.futures import ThreadPoolExecutor
 
 API_BASE = "http://127.0.0.1:8384"
@@ -42,6 +27,8 @@ MAX_WORKERS = 128
 TIME_BUDGET = 110.0  # 전체 실행 상한 ~120초 안에서 여유를 둠 (대기 루프 포함)
 PROBE_WAIT_MAX = 45.0
 PROBE_WAIT_STEP = 5.0
+STATE_DIR = os.path.expanduser("~/Library/Application Support/agent-sync")
+STATE_FILE = os.path.join(STATE_DIR, "syncthing-heal.json")
 
 START = time.monotonic()
 
@@ -52,6 +39,240 @@ def time_left():
 
 def now():
     return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def load_state():
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(state, dict):
+        raise ValueError("invalid heal state")
+    return state
+
+
+def save_state(state):
+    temporary = STATE_FILE + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as f:
+        os.chmod(temporary, 0o600)
+        json.dump(state, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(temporary, STATE_FILE)
+
+
+def address_host(address):
+    try:
+        value = address if "://" in address else "tcp://" + address
+        return unquote(urlsplit(value).hostname or "")
+    except ValueError:
+        return ""
+
+
+def tcp_address(host):
+    return "tcp://%s:%d" % (("[" + host + "]") if ":" in host else host, SCAN_PORT)
+
+
+def connection_hosts(connection):
+    if not connection.get("connected"):
+        return []
+    parts = [connection.get("primary") or connection] + (connection.get("secondary") or [])
+    return [address_host(part.get("address", "")) for part in parts if part.get("address")]
+
+
+def active_links():
+    ports = subprocess.check_output(["/usr/sbin/networksetup", "-listallhardwareports"], timeout=10).decode()
+    ranks = {}
+    for block in ports.split("\n\n"):
+        name = re.search(r"Hardware Port: (.+)", block)
+        device = re.search(r"Device: (\S+)", block)
+        if not name or not device:
+            continue
+        label = name.group(1)
+        if "Thunderbolt" in label:
+            ranks[device.group(1)] = 0
+        elif "Ethernet" in label:
+            ranks[device.group(1)] = 1
+        elif label in ("Wi-Fi", "AirPort"):
+            ranks[device.group(1)] = 2
+    output = subprocess.check_output(["/sbin/ifconfig"], timeout=10).decode()
+    links = []
+    for block in re.split(r"\n(?=\S)", output):
+        device = block.split(":", 1)[0]
+        if device not in ranks or not re.search(r"status: active\b", block):
+            continue
+        networks = []
+        for ip, mask in re.findall(r"inet (\S+) netmask (0x[0-9a-fA-F]+)", block):
+            prefix = bin(int(mask, 16)).count("1")
+            networks.append(ipaddress.ip_network("%s/%d" % (ip, prefix), strict=False))
+        links.append({"device": device, "rank": ranks[device], "networks": networks})
+    return links
+
+
+def link_for_host(host, links):
+    if "%" in host:
+        return next((link for link in links if link["device"] == host.rsplit("%", 1)[1]), None)
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    matches = [(network.prefixlen, link) for link in links for network in link["networks"] if ip in network]
+    return max(matches, key=lambda item: item[0])[1] if matches else None
+
+
+def host_rank(host, links):
+    link = link_for_host(host, links)
+    return link["rank"] if link else 99
+
+
+def route_matches(host, link):
+    try:
+        output = subprocess.check_output(["/sbin/route", "-n", "get", host], stderr=subprocess.DEVNULL, timeout=3).decode()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return bool(re.search(r"interface:\s*" + re.escape(link["device"]) + r"\s", output))
+
+
+def preferred_address(device, connection, discovered, links):
+    hosts = connection_hosts(connection)
+    current_rank = max((host_rank(host, links) for host in hosts), default=99)
+    candidates = set()
+    for address in device.get("addresses", []) + discovered.get("addresses", []):
+        host = address_host(address)
+        try:
+            ip = ipaddress.IPv4Address(host)
+        except ValueError:
+            continue
+        link = link_for_host(host, links)
+        if not ip.is_private or not link or link["rank"] >= min(current_rank, 2):
+            continue
+        if address.startswith(("tcp://", "quic://")):
+            candidates.add(host)
+    for host in sorted(candidates, key=lambda value: (host_rank(value, links), value)):
+        link = link_for_host(host, links)
+        if route_matches(host, link) and is_port_open(host):
+            return tcp_address(host)
+    return None
+
+
+def device_config(key, dev_id):
+    return api_request(key, "/rest/config/devices/" + dev_id)
+
+
+def patch_device(key, dev_id, body):
+    return api_request(key, "/rest/config/devices/" + dev_id, method="PATCH", body=body)
+
+
+def wait_disconnected(key, dev_id):
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        connections = api_request(key, "/rest/system/connections").get("connections", {})
+        if not connections.get(dev_id, {}).get("connected"):
+            return
+        time.sleep(0.5)
+    raise TimeoutError("device did not pause")
+
+
+def restore_device(key, dev_id, state, reconnect=False):
+    entry = state[dev_id]
+    live = device_config(key, dev_id)
+    patch = {}
+    for field, value in entry["original"].items():
+        if live.get(field, []) in (entry["managed"].get(field, []), entry.get("before", {}).get(field, [])):
+            patch[field] = value
+    if reconnect and not live.get("paused"):
+        entry["resume"] = True
+        save_state(state)
+        patch_device(key, dev_id, {"paused": True})
+        wait_disconnected(key, dev_id)
+    if entry.get("resume"):
+        patch["paused"] = False
+    if patch:
+        patch_device(key, dev_id, patch)
+    del state[dev_id]
+    save_state(state)
+
+
+def switch_preferred(key, device, address, state):
+    dev_id = device["deviceID"]
+    host = address_host(address)
+    previous = state.get(dev_id)
+    original = previous["original"] if previous else {
+        "addresses": device.get("addresses") or ["dynamic"],
+        "allowedNetworks": device.get("allowedNetworks") or [],
+    }
+    entry = {
+        "original": original,
+        "managed": {"addresses": [address], "allowedNetworks": [host + "/32"]},
+        "before": {field: device.get(field) or [] for field in original},
+        "phase": "switching", "resume": True,
+    }
+    state[dev_id] = entry
+    save_state(state)
+    try:
+        patch_device(key, dev_id, {"paused": True})
+        wait_disconnected(key, dev_id)
+        patch_device(key, dev_id, dict(entry["managed"], paused=False))
+        entry["resume"] = False
+        save_state(state)
+        deadline = time.monotonic() + max(0, min(PROBE_WAIT_MAX, time_left() - 15))
+        while time.monotonic() < deadline:
+            connections = api_request(key, "/rest/system/connections").get("connections", {})
+            hosts = connection_hosts(connections.get(dev_id, {}))
+            if hosts and all(value == host for value in hosts):
+                entry["phase"] = "active"
+                entry["original"]["addresses"] = list(dict.fromkeys(original["addresses"] + [address]))
+                save_state(state)
+                print("%s preferred %s -> %s" % (now(), device.get("name") or dev_id[:7], address), flush=True)
+                return True
+            time.sleep(1)
+    finally:
+        if entry["phase"] != "active":
+            restore_device(key, dev_id, state, reconnect=True)
+    print("%s preferred connection failed: %s (restored settings)" % (now(), device.get("name") or dev_id[:7]), flush=True)
+    return False
+
+
+def prefer_links(key, my_id, devices, conn_map, state):
+    by_id = {device["deviceID"]: device for device in devices}
+    released = set()
+    for dev_id, entry in list(state.items()):
+        device = by_id.get(dev_id)
+        if not device:
+            del state[dev_id]
+            save_state(state)
+            continue
+        edited = any(device.get(field, []) != value for field, value in entry["managed"].items())
+        if entry["phase"] != "active" or edited:
+            restore_device(key, dev_id, state)
+            released.add(dev_id)
+            continue
+    links = active_links()
+    for dev_id, entry in list(state.items()):
+        device = by_id[dev_id]
+        if device.get("paused"):
+            continue
+        host = address_host(entry["managed"]["addresses"][0])
+        hosts = connection_hosts(conn_map.get(dev_id, {}))
+        if host_rank(host, links) >= 2 or not hosts or any(value != host for value in hosts):
+            restore_device(key, dev_id, state, reconnect=True)
+            released.add(dev_id)
+            print("%s released preferred path: %s" % (now(), device.get("name") or dev_id[:7]), flush=True)
+
+    discovered = api_request(key, "/rest/system/discovery") or {}
+    for device in devices:
+        dev_id = device["deviceID"]
+        if dev_id == my_id or dev_id in released or device.get("paused") or time_left() < 30:
+            continue
+        if device.get("allowedNetworks") and dev_id not in state:
+            continue
+        candidate_device = dict(device)
+        if dev_id in state:
+            candidate_device["addresses"] = state[dev_id]["original"]["addresses"]
+        address = preferred_address(candidate_device, conn_map.get(dev_id, {}), discovered.get(dev_id, {}), links)
+        if address:
+            switch_preferred(key, device, address, state)
 
 
 # --- 장치 ID 계산 (오늘 실 기기로 검증 완료 — 수정하지 말 것)
@@ -283,7 +504,7 @@ def get_tls_device_id(ip, port=SCAN_PORT, timeout=TLS_TIMEOUT):
 
 # --- 메인 로직: 연결 성립 여부로 신원을 검증하는 프로브 방식 -------------
 
-def heal(key, my_id, disconnected, conn_map):
+def heal(key, my_id, disconnected, conn_map, state):
     open_hosts = scan_open_hosts()
     in_use = connected_ips(my_id, conn_map)
     candidates = sorted(set(open_hosts) - in_use)
@@ -314,6 +535,12 @@ def heal(key, my_id, disconnected, conn_map):
                 kept.append(addr)
 
         probe_addrs = ["dynamic"] + ["tcp://%s:%d" % (ip, SCAN_PORT) for ip in candidates] + kept
+        state[dev_id] = {
+            "original": {"addresses": old_addrs},
+            "managed": {"addresses": probe_addrs},
+            "phase": "probing", "resume": False,
+        }
+        save_state(state)
         try:
             api_request(key, "/rest/config/devices/%s" % dev_id, method="PATCH", body={"addresses": probe_addrs})
         except Exception as e:
@@ -348,19 +575,22 @@ def heal(key, my_id, disconnected, conn_map):
 
     for dev_id, host in healed_addr.items():
         name, _ = originals[dev_id]
-        final_addrs = ["dynamic", "tcp://%s:%d" % (host, SCAN_PORT)]
+        old_addrs = originals[dev_id][1]
+        final_addrs = list(dict.fromkeys(["dynamic", tcp_address(host)] + old_addrs))
         try:
             api_request(key, "/rest/config/devices/%s" % dev_id, method="PATCH", body={"addresses": final_addrs})
         except Exception as e:
             print("%s error finalizing %s: %s" % (now(), name, e))
             continue
+        del state[dev_id]
+        save_state(state)
         print("%s healed %s %s -> tcp://%s:%d" % (now(), name, dev_id[:7], host, SCAN_PORT))
 
     not_found_names = []
     for dev_id in pending_ids:
         name, old_addrs = originals[dev_id]
         try:
-            api_request(key, "/rest/config/devices/%s" % dev_id, method="PATCH", body={"addresses": old_addrs})
+            restore_device(key, dev_id, state)
         except Exception as e:
             print("%s error restoring %s: %s" % (now(), name, e))
         not_found_names.append(name)
@@ -405,31 +635,43 @@ def cmd_scan_debug(key):
 
 
 def _on_timeout(signum, frame):
-    print("%s error: timed out after ~%ds, aborting" % (now(), int(TIME_BUDGET)))
-    os._exit(0)
+    raise TimeoutError("heal time budget exceeded")
 
 
 def main():
+    global START
+    START = time.monotonic()
     force_scan = "--scan" in sys.argv[1:]
+    key = read_api_key()
+    if not key:
+        return 0
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    lock = open(os.path.join(STATE_DIR, "syncthing-heal.lock"), "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return 0
 
     if hasattr(signal, "SIGALRM"):
         signal.signal(signal.SIGALRM, _on_timeout)
         signal.alarm(int(TIME_BUDGET) + 5)  # 전체 실행 시간 상한(겹침 방지)
 
-    key = read_api_key()
-    if not key:
-        return 0
-
+    state = {}
     try:
         api_request(key, "/rest/system/status")
-    except Exception:
-        return 0  # API 미응답 -- 조용히 종료
-
-    try:
         if force_scan:
             cmd_scan_debug(key)
             return 0
 
+        state = load_state()
+        my_id, devices, conn_map = get_state(key)
+        prefer_links(key, my_id, devices, conn_map, state)
+        my_id, devices, conn_map = get_state(key)
+        disconnected = disconnected_from(my_id, devices, conn_map)
+        for device in disconnected:
+            if device["deviceID"] in state:
+                restore_device(key, device["deviceID"], state)
         my_id, devices, conn_map = get_state(key)
         disconnected = disconnected_from(my_id, devices, conn_map)
         if not disconnected:
@@ -437,12 +679,23 @@ def main():
 
         if time_left() <= 0:
             return 0
-        heal(key, my_id, disconnected, conn_map)
+        heal(key, my_id, disconnected, conn_map, state)
     except urllib.error.URLError:
         return 0
     except Exception as e:
         print("%s error: %s" % (now(), e))
         return 0
+    finally:
+        if hasattr(signal, "SIGALRM"):
+            signal.alarm(0)
+        for dev_id, entry in list(state.items()):
+            if entry["phase"] == "active":
+                continue
+            try:
+                restore_device(key, dev_id, state, reconnect=entry["phase"] == "switching")
+            except Exception as e:
+                print("%s restore pending %s: %s" % (now(), dev_id[:7], e), flush=True)
+        lock.close()
 
     return 0
 

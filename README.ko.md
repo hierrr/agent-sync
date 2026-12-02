@@ -189,6 +189,18 @@ syncthing cli show connections       # connected: true 항목이 있어야 함
 **세션이 예전 메모리를 본다** — 메모리는 세션 시작 시 로드됩니다. 다른 기기에서
 방금 저장된 메모리는 새 세션부터 반영됩니다.
 
+**케이블을 다시 연결해도 Wi-Fi를 사용한다** — 설치된 연결 감시는 5분 간격으로
+썬더볼트 → 이더넷 → Wi-Fi 순으로 연결을 확인합니다. 연결 가능한 우선 경로를 발견하면
+해당 기기 연결만 잠시 끊고 전환하며, 케이블이 빠지거나 전환에 실패하면 기존 설정으로
+복구합니다. Wi-Fi 주소가 바뀌면 내부망에서 다시 찾습니다. 기기 주소는 설정과 자동 발견
+결과에서 가져오며, 사용자가 일시 정지하거나 별도로 네트워크를 제한한 기기는 유지합니다.
+
+공유되는 `setup/syncthing-heal.py` 수정은 감시가 설치된 다른 기기의 다음 실행부터
+적용됩니다. 전환 전 설정은 각 기기의
+`~/Library/Application Support/agent-sync/syncthing-heal.json`에 따로 보관되므로,
+유선 우선 연결 중에는 이 파일을 지우지 마세요. 실행 중단 시 다음 감시에서 복구합니다.
+`python3 setup/syncthing-heal.py --scan`은 설정을 바꾸지 않고 내부망을 진단합니다.
+
 **셋업을 되돌리고 싶다** — 셋업이 만든 백업으로 복구합니다:
 `~/.claude/settings.json.pre-agent-sync.bak`(설정),
 `~/.claude/*.premerge.bak`(심링크 전 원본).

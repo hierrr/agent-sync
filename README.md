@@ -215,6 +215,21 @@ syncthing cli show connections       # should show entries with connected: true
 **A session sees stale memory** — memory is loaded at session start. Memory
 just saved on another machine appears from the next session on.
 
+**Wi-Fi remains in use after reconnecting a cable** — the installed connection
+watch checks every five minutes, preferring Thunderbolt, then Ethernet, then
+Wi-Fi. It briefly reconnects only the affected device when a preferred path is
+reachable, restoring the previous settings if the cable is removed or the
+switch fails. Changed Wi-Fi addresses are rediscovered on the LAN. Peer addresses
+come from existing settings and discovery; paused devices and custom network
+restrictions are respected.
+
+Updates to the shared `setup/syncthing-heal.py` take effect on the next run on
+each machine with the watch installed. Recovery settings stay local in
+`~/Library/Application Support/agent-sync/syncthing-heal.json`; keep this file
+while a preferred connection is managed. Interrupted changes are recovered on
+the next run. `python3 setup/syncthing-heal.py --scan` diagnoses the LAN without
+changing Syncthing settings.
+
 **Undoing the setup** — restore from the backups the setup created:
 `~/.claude/settings.json.pre-agent-sync.bak` (settings),
 `~/.claude/*.premerge.bak` (pre-symlink originals).
