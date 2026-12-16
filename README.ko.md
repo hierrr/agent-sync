@@ -92,6 +92,7 @@ chmod +x ~/agent-sync/setup/setup-machine.sh
 | 기기 추가(main 셋업 후 60분 이내) | 각 기기 에이전트에게 지시 (main ID 포함) |
 | 기기 추가(나중에) | 위와 동일 + **sub ID를 main 에이전트에게 전달** |
 | 각 기기 셋업 중(공통) | macOS **"Syncthing 로컬 네트워크 허용" 팝업 → 허용** 클릭 (기기당 1회) |
+| Windows 기기 셋업 중 | PowerShell을 **관리자 권한**으로 실행(또는 개발자 모드 켜기) — macOS식 팝업은 없음 |
 | 그 외 | 없음 — 페어링·수락·동기화 전부 자동 |
 
 ## 동작 방식
@@ -106,8 +107,10 @@ chmod +x ~/agent-sync/setup/setup-machine.sh
   base가 바뀌면 감시 launchd가 자동 재적용합니다.
 - **전역 메모리 초기화**: 첫 기기(main·solo) 셋업이 `memory/_global/GLOBAL.md`
   뼈대를 만듭니다 (sub는 클러스터 동기화로 받음). 셋업 전부터 쓰던
-  `~/.claude/CLAUDE.md`가 있으면 내용을 GLOBAL.md로 흡수하고 원본은
-  `.premerge.bak`으로 보존합니다 — git 추적 파일은 건드리지 않습니다.
+  `~/.claude/CLAUDE.md`(또는 Codex·Antigravity 지침 파일)가 있으면 main·solo는 내용을 제목을 달아
+  GLOBAL.md로 흡수하고 원본은 `.premerge.bak`으로 보존합니다 — git 추적 파일은 건드리지 않습니다.
+  **sub는 GLOBAL.md에 쓰지 않습니다** (첫 동기화 전에 새로 만들면 main 것과 충돌하고 짧은 쪽이 이길 수
+  있음). `.premerge.bak`만 남기고, 첫 동기화가 끝난 뒤 그 내용을 GLOBAL.md에 병합하라는 안내를 출력합니다.
 - **Codex 연동**: `~/.codex/AGENTS.md` 심링크에 더해, `~/.codex/config.toml`의
   `[sandbox_workspace_write]`에 `writable_roots`로 `~/agent-sync/memory`를 추가합니다
   (Codex 샌드박스는 작업 폴더 밖 쓰기를 막아, 이 설정이 없으면 메모리 저장 지시가
@@ -145,7 +148,7 @@ chmod +x ~/agent-sync/setup/setup-machine.sh
 
 ## 요구 사항
 
-- macOS (Windows는 아래 베타 안내 참고)
+- macOS, 또는 Windows 10/11 (**sub**·**solo** 역할만 — 아래 [Windows 지원](#windows-지원) 참고)
 - Claude Code CLI (설치 방식 무관 — 네이티브 설치판·npm 전역·Homebrew 등 표준
   경로와 로그인 셸 PATH를 자동 탐색). 네이티브 설치판을 권장하며, npm 설치판은
   `claude install`로 전환할 수 있습니다.
@@ -217,25 +220,93 @@ syncthing cli show connections       # connected: true 항목이 있어야 함
 `~/.claude/settings.json.pre-agent-sync.bak`(설정),
 `~/.claude/*.premerge.bak`(심링크 전 원본).
 
-## Windows 지원 (베타)
+## Windows 지원
 
-네이티브 스크립트는 아직 없습니다. Windows 기기는 **그 기기의 에이전트에게 설치를
-맡기는 방식**을 권장합니다 — 셸·권한 등 환경 편차가 커서, 기기 상황을 직접 확인할
-수 있는 에이전트가 판단하며 진행하는 편이 안전합니다.
+네이티브 Windows는 `setup/setup-machine.ps1`로 **sub**·**solo** 역할을 지원합니다
+(Windows PowerShell 5.1 또는 PowerShell 7). bash 스크립트와 같은 단계를 수행하며,
+launchd 자리를 작업 스케줄러가 대신합니다.
 
-에이전트에게: *"이 README와 `setup/` 소스를 읽고, 아래 대응표를 참고해 이 Windows
-기기에 동등한 셋업을 구성하고 각 단계를 검증해줘"* 라고 지시하세요.
+**요구 사항**
 
-| macOS 구성 요소 | Windows 대응 |
+- [Git for Windows](https://gitforwindows.org) — Git Bash 포함. Claude Code가 훅을 이것으로
+  실행하고, 예약 작업도 셸 스크립트를 이것으로 실행합니다.
+- Python 3 (python.org 설치 프로그램). Microsoft Store의 `python3.exe` 안내용 파일은 실제
+  Python이 아닙니다 — 스크립트는 실제로 실행되는 인터프리터(`python3`, `python`, `py -3` 순)를
+  찾아 씁니다.
+- 파일 심볼릭 링크를 만들 수 있는 권한: **개발자 모드**(설정 > 개인 정보 및 보안 > 개발자용)를 켜거나
+  (관리자 권한 불필요 — 셋업이 `CreateSymbolicLink` API로 만듭니다) PowerShell을 **관리자 권한**으로 실행합니다.
+  셋업이 가장 먼저 확인하고, 불가능하면 아무것도 바꾸기 전에 안내와 함께 중단합니다. (디렉터리 링크는
+  정션이라 별도 권한이 필요 없습니다.) 아래 방화벽 규칙은 관리자 권한이 필요하며, 없으면 셋업이 명령을 출력합니다.
+- 화면에 로그인된 세션: 모든 예약 작업과 Syncthing이 현재 사용자의 로그온 작업("로그온한 경우에만")으로
+  실행됩니다.
+
+**설치** (PowerShell. `-MainAddress`는 선택 — 내부망에서 자동 발견이 막힌 경우에 지정):
+
+```powershell
+git clone -c core.autocrlf=false https://github.com/hierrr/agent-sync.git "$env:USERPROFILE\agent-sync"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\agent-sync\setup\setup-machine.ps1" -Role sub -MainId <MAIN_ID> [-MainAddress tcp://<ip>:22000]
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\agent-sync\setup\setup-machine.ps1" -Role solo
+```
+
+macOS와 마찬가지로 그 기기의 에이전트에게 `setup/HANDOFF-sub.md` / `HANDOFF-solo.md`를
+수행시켜도 됩니다. 두 문서에 Windows용 명령과 검증 절차가 있습니다. 스크립트는 idempotent라
+언제든 다시 실행해도 안전합니다.
+
+| macOS | Windows |
 |---|---|
-| `setup-machine.sh` (bash) | PowerShell로 동등 로직 수행 |
-| launchd (감시·새벽 작업) | 작업 스케줄러 (Task Scheduler) |
-| Syncthing 메뉴바 앱 | winget/직접 설치 (SyncTrayzor 등) |
-| `~/.claude/*` 심링크 | 개발자 모드 활성화 후 심링크 (또는 junction) |
-| SessionStart 훅 (bash+python3) | Git Bash 설치 권장 (없으면 훅이 PowerShell로 실행됨 — 포팅 필요) |
-| 경로 `~/agent-sync` | `%USERPROFILE%\agent-sync` (Claude Code의 `~/` 확장은 OS 무관 동작) |
+| `setup-machine.sh` | `setup-machine.ps1` (`-Role sub` / `-Role solo`) |
+| `~/.claude/{agents,skills,commands}` 심링크 | `~\agent-sync\claude\*` 로의 디렉터리 정션 |
+| `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/config/AGENTS.md`(Antigravity) 심링크 | 파일 심볼릭 링크 (개발자 모드 또는 관리자 권한 필요). Antigravity는 `%USERPROFILE%\.gemini\antigravity-cli`가 있을 때만, `apply-antigravity-config.py`로 `permissions.allow` 규칙까지 |
+| settings 감시 launchd | 작업 스케줄러 `\agent-sync\settings-watch` — 5분마다 확인, `settings.base.json`의 SHA-256이 바뀐 경우에만 재적용 |
+| git-align 감시 launchd (sub) | 작업 스케줄러 `\agent-sync\git-align` — 5분마다 확인, `.last-pull`이 바뀐 경우에만 Git Bash로 `git-align.sh` 실행. `post-merge` 훅은 macOS와 동일하게 설치 |
+| 새벽 4:30 launchd (solo) | 작업 스케줄러 `\agent-sync\nightly-merge` — 04:30, 놓친 실행은 가능해지는 때 보충 |
+| Syncthing 메뉴바 앱 | 공식 릴리스 zip (최신 태그는 `github.com/.../releases/latest` 리다이렉트에서 읽어 API 한도 문제 없음). **시스템을 바꾸기 전에** 내려받아 zip의 SHA-256이 릴리스의 `sha256sum.txt.asc` 목록과 일치하는지 확인(전송 무결성만 확인 — 목록의 PGP 서명은 검증하지 않음) 후 `%LOCALAPPDATA%\Programs\Syncthing`에 설치, 로그온 시 작업 스케줄러(`\agent-sync\syncthing`, 로그 `%LOCALAPPDATA%\Syncthing\syncthing.log`)로 자동 시작, `syncthing.exe` 인바운드 방화벽 허용(모든 프로필, **같은 서브넷만** — 다른 서브넷의 main에 닿으려면 `Any`로 바꾸지 말고 주소를 **추가**: `Set-NetFirewallRule -DisplayName 'agent-sync Syncthing' -RemoteAddress LocalSubnet,<서브넷>`. 셋업을 다시 실행하면 `Any` 규칙은 `LocalSubnet`으로 되돌아갑니다), 폴더·내부망 전용 옵션·main 페어링은 macOS와 동일 (이미 설치돼 있으면 재사용) |
+| SessionStart 훅 (bash+python3) | 변경 없음 — Git Bash가 실행 |
 
-베타인 만큼, 구성 후 HANDOFF 문서의 검증 항목이 모두 통과하는지 반드시 확인하세요.
+모든 예약 작업은 `setup/win-hidden.vbs`(`wscript.exe //B`)를 거쳐 실행되므로 콘솔 창이
+깜빡이지 않습니다. 로그는 macOS처럼 `setup/logs/`에 쌓입니다 (`settings-watch.log`,
+`git-align.log`, `merge.log`, 실행기 오류는 `win-watch.log`).
+
+**Windows에서 지원하지 않는 것**
+
+- `-Role main`, `--accept`, `--enroll` — 등록 창 개방과 기기 수락은 macOS main에서 합니다.
+  Windows 기기는 sub(또는 solo)만 될 수 있습니다.
+- Syncthing 자가 복구 감시(`syncthing-heal.py`) — macOS 네트워크 도구에 의존합니다. Windows sub가
+  IP 변경으로 main과 끊기면 `-MainAddress`를 지정해 셋업을 다시 실행(idempotent)하거나
+  Syncthing GUI에서 주소를 고치세요.
+- 새벽 작업은 04:30에 PC가 켜져 있고 로그인된 상태여야 합니다 (현재 사용자로 "로그온한 경우에만"
+  실행되며, PC를 깨우지는 않습니다).
+
+**Windows 참고 사항**
+
+- 줄바꿈: `.gitattributes`가 `*.sh *.py *.json *.md *.plist *.ps1 *.vbs`에 LF를 강제하고, 나머지 텍스트
+  파일도 정규화합니다 (`* text=auto eol=lf`).
+  Git for Windows 기본값(`core.autocrlf=true`)이면 셸 스크립트가 CRLF로 체크아웃되어 Git Bash에서
+  `set -euo pipefail^M`처럼 깨지고, Syncthing이 그 CRLF 파일을 macOS 기기들로 퍼뜨립니다 — 그래서
+  clone 명령에 `-c core.autocrlf=false`를 넣었습니다. 셋업도 검사합니다: `.sh`·`.py`·
+  `settings.base.json`에 CR이 있으면 아무것도 바꾸기 전에 중단하고(다른 위치에 `core.autocrlf=false`로
+  다시 clone하세요. 이미 동기화 중인 폴더는 지우지 마세요), `core.autocrlf=true`인데
+  `.gitattributes`가 없으면 중단하며, 그 외에는 저장소 `.git/config`의 `core.autocrlf`를 false로 바꿉니다.
+- 인코딩: `setup-machine.ps1`은 **BOM 있는 UTF-8**로 저장합니다 (Windows PowerShell 5.1은 BOM 없는
+  파일을 ANSI 코드페이지로 읽어 한글이 깨집니다). macOS에서 편집할 때 BOM이 지워지지 않게
+  주의하세요 (`head -c3 setup/setup-machine.ps1 | xxd`가 `efbbbf`여야 함). 나머지 `.ps1`과
+  `.vbs`는 ASCII 전용입니다. 셋업이 쓰는 파일(GLOBAL.md, 설정, 훅)은 **BOM 없는** UTF-8입니다.
+- sub의 첫 동기화: 방금 clone한 sub가 main의 작업 트리와 처음 만납니다. main의 작업 트리가 origin과
+  다르면(미커밋 변경) Syncthing이 `*.sync-conflict-*` 사본을 만들고, 수정 시각이 더 새로운 쪽(방금
+  clone한 sub)이 이길 수 있습니다. 첫 연결 전에 main에서 먼저 커밋·push(sub에서 `git pull`)하거나,
+  sub의 추적 파일을 main 작업 트리와 같게 맞추세요. 자동화하지 않습니다.
+- Python 스크립트는 UTF-8을 명시해 읽고 씁니다 (Windows 기본 코드페이지로는 설정의 한글이 깨집니다).
+- `git pull`은 macOS 기기에서 하는 것을 권장합니다. Windows에서 만든 파일은 실행 권한 비트가 없을 수 있어,
+  Windows발 pull이 스크립트를 비실행 상태로 기록할 수 있습니다 (다른 기기는 Syncthing으로 받음).
+- 되돌리기 (이 순서로, PowerShell):
+  1. Syncthing 중지: `Stop-ScheduledTask -TaskPath '\agent-sync\' -TaskName syncthing; Get-Process syncthing -ErrorAction SilentlyContinue | Stop-Process`
+  2. 작업 삭제: `Get-ScheduledTask -TaskPath '\agent-sync\' | Unregister-ScheduledTask -Confirm:$false`
+  3. 방화벽 규칙 삭제 (관리자): `Remove-NetFirewallRule -DisplayName 'agent-sync Syncthing'`
+  4. 링크는 **대상은 건드리지 않고** 제거: 정션은 `[System.IO.Directory]::Delete("$env:USERPROFILE\.claude\agents")`
+     (비재귀 — 정션만 제거됨. `skills`, `commands`도 동일. 정션에 `Remove-Item -Recurse`는 금지), 파일 심링크는
+     `Remove-Item "$env:USERPROFILE\.claude\CLAUDE.md"` (`.codex\AGENTS.md`, `.gemini\config\AGENTS.md`도 동일)
+  5. 백업 복원: 각 `*.premerge.bak`의 이름을 되돌리고 `settings.json.pre-agent-sync.bak`을 `settings.json`에 복사
+  더 쓰지 않으면 Syncthing 설치(`%LOCALAPPDATA%\Programs\Syncthing`)와 설정(`%LOCALAPPDATA%\Syncthing`)을 지워도 됩니다.
 
 ## 폴더 구조
 
@@ -251,7 +322,7 @@ syncthing cli show connections       # connected: true 항목이 있어야 함
 │   └── settings.base.json     # 공유 설정 (SessionStart 훅, autoDreamEnabled 등)
 ├── antigravity/AGENTS.md      # Antigravity 전역 지침
 ├── codex/AGENTS.md            # Codex 전역 지침
-└── setup/                     # 셋업 스크립트, launchd 정의, 에이전트용 지시서
+└── setup/                     # 셋업 스크립트(bash/launchd, PowerShell/작업 스케줄러), 에이전트용 지시서
 ```
 
 ## 라이선스

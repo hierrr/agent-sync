@@ -11,15 +11,23 @@ import os
 import shutil
 import sys
 
+# Never die on an unencodable character when printing
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 BASE = os.path.expanduser("~/agent-sync/claude/settings.base.json")
 TARGET = os.path.expanduser("~/.claude/settings.json")
 
-with open(BASE) as f:
+# Explicit encoding for Windows; utf-8-sig tolerates a BOM
+with open(BASE, encoding="utf-8-sig") as f:
     base = json.load(f)
 
 target = {}
 if os.path.exists(TARGET):
-    with open(TARGET) as f:
+    with open(TARGET, encoding="utf-8-sig") as f:
         target = json.load(f)
     if not os.path.exists(TARGET + ".pre-agent-sync.bak"):
         shutil.copy2(TARGET, TARGET + ".pre-agent-sync.bak")
@@ -44,7 +52,7 @@ for key, value in base.items():
         target[key] = value
 
 tmp = TARGET + ".tmp"
-with open(tmp, "w") as f:
+with open(tmp, "w", encoding="utf-8", newline="\n") as f:
     json.dump(target, f, indent=2, ensure_ascii=False)
     f.write("\n")
 os.replace(tmp, TARGET)

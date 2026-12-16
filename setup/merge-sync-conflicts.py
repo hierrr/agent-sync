@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Nightly maintenance for ~/agent-sync (runs on the main machine only).
+"""Nightly maintenance for ~/agent-sync (runs on the main and solo machines only).
 
 memory/ — resolves Syncthing conflict files left by simultaneous edits:
 - MEMORY.md conflicts: union of lines (original order first), conflict file removed.
@@ -46,6 +46,13 @@ import sys
 import time
 from datetime import datetime, timezone
 
+# Never die on an unencodable character when printing/logging
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 AGENT_SYNC_ROOT = os.environ.get("AGENT_SYNC_ROOT") or os.path.expanduser("~/agent-sync")
 ROOT = os.path.join(AGENT_SYNC_ROOT, "memory")
 LOG = []
@@ -67,11 +74,19 @@ def find_claude_bin():
              f"{home}/.volta/bin", f"{home}/.bun/bin", f"{home}/.npm-global/bin",
              f"{home}/Library/pnpm", f"{home}/.local/share/pnpm"]
     dirs += sorted(glob.glob(f"{home}/.nvm/versions/node/*/bin"), reverse=True)
+    if sys.platform == "win32":
+        # npm global installs land in %APPDATA%\npm
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            dirs.append(os.path.join(appdata, "npm"))
     found = shutil.which("claude", path=os.pathsep.join(d for d in dirs if d))
     if found:
         return found
     # Last resort: ask a login shell, which sees whatever the user's own
     # profile puts on PATH (covers custom locations this list doesn't know).
+    # (Windows has no login shell.)
+    if sys.platform == "win32":
+        return None
     try:
         out = subprocess.run(["/bin/zsh", "-lc", "command -v claude"],
                              capture_output=True, text=True, timeout=10)
@@ -117,9 +132,9 @@ for conflict in glob.glob(f"{ROOT}/**/*sync-conflict*", recursive=True):
         LOG.append(f"restored missing original: {original}")
         continue
 
-    with open(conflict) as f:
+    with open(conflict, encoding="utf-8") as f:
         conflict_lines = f.read().splitlines()
-    with open(original) as f:
+    with open(original, encoding="utf-8") as f:
         original_lines = f.read().splitlines()
 
     if conflict_lines == original_lines:
@@ -129,7 +144,7 @@ for conflict in glob.glob(f"{ROOT}/**/*sync-conflict*", recursive=True):
     if base_name == "MEMORY.md":
         seen = set(original_lines)
         merged = original_lines + [l for l in conflict_lines if l.strip() and l not in seen]
-        with open(original, "w") as f:
+        with open(original, "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(merged) + "\n")
         os.remove(conflict)
         LOG.append(f"merged index: {original}")
@@ -141,7 +156,7 @@ for conflict in glob.glob(f"{ROOT}/**/*sync-conflict*", recursive=True):
         os.rename(conflict, alt)
         index = os.path.join(directory, "MEMORY.md")
         if os.path.exists(index):
-            with open(index, "a") as f:
+            with open(index, "a", encoding="utf-8", newline="\n") as f:
                 f.write(f"- [{stem}-alt-{n}]({os.path.basename(alt)}) — sync conflict of {base_name}; needs review\n")
         LOG.append(f"kept both versions: {alt}")
 
@@ -168,9 +183,9 @@ for conflict in glob.glob(f"{CLAUDE_ROOT}/**/*sync-conflict*", recursive=True):
         os.rename(conflict, original)
         LOG.append(f"restored missing original: {original}")
         continue
-    with open(conflict) as f:
+    with open(conflict, encoding="utf-8") as f:
         conflict_text = f.read()
-    with open(original) as f:
+    with open(original, encoding="utf-8") as f:
         original_text = f.read()
     if conflict_text == original_text:
         os.remove(conflict)
@@ -182,7 +197,8 @@ for conflict in glob.glob(f"{CLAUDE_ROOT}/**/*sync-conflict*", recursive=True):
         result = subprocess.run(
             [CLAUDE_BIN, "-p", "--model", "sonnet"],
             input=MERGE_PROMPT.format(a=original_text, b=conflict_text),
-            capture_output=True, text=True, timeout=600)
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=600)
         merged = result.stdout.strip()
     except Exception as exc:
         LOG.append(f"AI merge error ({exc}); left for manual review: {conflict}")
@@ -197,13 +213,13 @@ for conflict in glob.glob(f"{CLAUDE_ROOT}/**/*sync-conflict*", recursive=True):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     shutil.copy2(original, os.path.join(ARCHIVE, f"{stamp}-{base_name}.a"))
     shutil.copy2(conflict, os.path.join(ARCHIVE, f"{stamp}-{base_name}.b"))
-    with open(original, "w") as f:
+    with open(original, "w", encoding="utf-8", newline="\n") as f:
         f.write(merged.rstrip("\n") + "\n")
     os.remove(conflict)
     LOG.append(f"AI-merged: {original}")
 
 # ---------------------------------------------------------------------------
-# Pass 4: dream pass (memory curation), main machine only, runs after pass 3.
+# Pass 4: dream pass (memory curation), main/solo machines only, runs after pass 3.
 # For each memory/<project>/ (including _global/) a headless Claude call
 # curates that one directory in place. See module docstring for the full
 # behavior. Every directory is archived before the call and restored verbatim
@@ -263,7 +279,7 @@ When finished, reply with a one-line summary of what you changed."""
 
 def load_dream_state():
     try:
-        with open(DREAM_STATE_FILE) as f:
+        with open(DREAM_STATE_FILE, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
@@ -271,7 +287,7 @@ def load_dream_state():
 
 def save_dream_state(state):
     os.makedirs(os.path.dirname(DREAM_STATE_FILE), exist_ok=True)
-    with open(DREAM_STATE_FILE, "w") as f:
+    with open(DREAM_STATE_FILE, "w", encoding="utf-8", newline="\n") as f:
         json.dump(state, f, indent=2, sort_keys=True)
 
 
@@ -294,7 +310,7 @@ def dream_post_guard_failure(d, name, pre_md_count, pre_global_lines=None, globa
         index = os.path.join(d, "MEMORY.md")
         if not os.path.exists(index) or os.path.getsize(index) == 0:
             return "MEMORY.md missing or empty"
-        with open(index) as f:
+        with open(index, encoding="utf-8") as f:
             index_lines = f.read().splitlines()
         if len(index_lines) > 200:
             return f"MEMORY.md has {len(index_lines)} lines (> 200)"
@@ -309,7 +325,7 @@ def dream_post_guard_failure(d, name, pre_md_count, pre_global_lines=None, globa
         if pre_global_lines is not None:
             if not os.path.exists(global_md_path) or os.path.getsize(global_md_path) == 0:
                 return "GLOBAL.md missing or empty after project run"
-            with open(global_md_path) as f:
+            with open(global_md_path, encoding="utf-8") as f:
                 post_global_lines = len(f.read().splitlines())
             if post_global_lines < pre_global_lines:
                 return (f"GLOBAL.md shrank from {pre_global_lines} to "
@@ -394,7 +410,7 @@ def run_dream_pass(d, dream_state):
         os.makedirs(global_archive_dir, exist_ok=True)
         global_archive = os.path.join(global_archive_dir, "GLOBAL.md")
         shutil.copy2(global_md_path, global_archive)
-        with open(global_md_path) as f:
+        with open(global_md_path, encoding="utf-8") as f:
             pre_global_lines = len(f.read().splitlines())
 
     def restore():
@@ -409,7 +425,8 @@ def run_dream_pass(d, dream_state):
              "--permission-mode", "acceptEdits",
              "--allowedTools", "Read,Write,Edit,Glob,Grep"],
             input=DREAM_PROMPT.format(name=name, today=time.strftime("%Y-%m-%d")),
-            cwd=ROOT, capture_output=True, text=True, timeout=900)
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=900)
     except Exception as exc:
         LOG.append(f"dream: {name} subprocess error ({exc}); restored from archive")
         restore()

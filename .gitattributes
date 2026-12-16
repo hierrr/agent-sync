@@ -1,0 +1,12 @@
+# Keep text files LF on every OS: Syncthing copies the working tree as-is, and
+# Git for Windows (core.autocrlf=true) would check scripts out as CRLF.
+# The default rule must come first; the last matching line wins.
+*       text=auto eol=lf
+*.sh    text eol=lf
+*.py    text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+*.plist text eol=lf
+# setup-machine.ps1 must keep its UTF-8 BOM
+*.ps1   text eol=lf
+*.vbs   text eol=lf

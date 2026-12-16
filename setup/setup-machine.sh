@@ -144,6 +144,38 @@ if [ ! -d "$SYNC/claude" ]; then
     exit 1
 fi
 
+# 덮어쓰지 않는 백업 이름: X.premerge.bak, X.premerge.bak.1, ...
+free_bak_name() {
+    local cand="$1.premerge.bak" n=1
+    while [ -e "$cand" ] || [ -L "$cand" ]; do
+        cand="$1.premerge.bak.$n"
+        n=$((n + 1))
+    done
+    printf '%s' "$cand"
+}
+
+# 기존 지침 파일 보존: main·solo는 GLOBAL.md에 제목을 달아 흡수, sub는 첫 동기화 전이라
+# .premerge.bak만 남기고 병합을 안내
+PENDING_ABSORB=()
+absorb_instruction_file() {
+    local label="$1" file="$2" bak
+    bak=$(free_bak_name "$file")
+    if [ "$ROLE" = "sub" ]; then
+        mv "$file" "$bak"
+        PENDING_ABSORB+=("$bak")
+        echo "NOTE: 기존 ${label}은 $bak 에 보존했습니다. 첫 동기화가 끝난 뒤(memory/_global/GLOBAL.md 가 내려온 뒤) 이 파일 내용을 GLOBAL.md 에 병합하세요."
+    else
+        mkdir -p "$SYNC/memory/_global"
+        {
+            echo ""
+            echo "## 셋업 시 흡수된 기존 $label ($(hostname -s), $(date +%F))"
+            echo ""
+            cat "$file"
+        } >> "$SYNC/memory/_global/GLOBAL.md"
+        mv "$file" "$bak"
+    fi
+}
+
 # 1. ~/.claude 의 agents/skills/commands 를 동기화 폴더로 심링크
 #    (기존 내용은 동기화 폴더로 흡수한 뒤 .premerge.bak 으로 보존)
 mkdir -p "$SYNC/claude/agents" "$SYNC/claude/skills" "$SYNC/claude/commands"
@@ -154,7 +186,7 @@ for d in agents skills commands; do
     fi
     if [ -d "$target" ]; then
         cp -an "$target/." "$SYNC/claude/$d/" 2>/dev/null || true
-        mv "$target" "$target.premerge.bak"
+        mv "$target" "$(free_bak_name "$target")"
     fi
     ln -s "$SYNC/claude/$d" "$target"
     echo "linked ~/.claude/$d"
@@ -185,14 +217,7 @@ fi
 target="$HOME/.claude/CLAUDE.md"
 if [ ! -L "$target" ]; then
     if [ -f "$target" ]; then
-        mkdir -p "$SYNC/memory/_global"
-        {
-            echo ""
-            echo "## 셋업 시 흡수된 기존 전역 지침 ($(hostname -s), $(date +%F))"
-            echo ""
-            cat "$target"
-        } >> "$SYNC/memory/_global/GLOBAL.md"
-        mv "$target" "$target.premerge.bak"
+        absorb_instruction_file "전역 지침" "$target"
     fi
     ln -s "$SYNC/claude/CLAUDE.md" "$target"
     echo "linked ~/.claude/CLAUDE.md"
@@ -203,8 +228,10 @@ fi
 #    AGENTS.md의 메모리 저장 지시가 실제로 동작한다)
 if [ -d "$HOME/.codex" ]; then
     if [ ! -L "$HOME/.codex/AGENTS.md" ]; then
-        [ -f "$HOME/.codex/AGENTS.md" ] && cat "$HOME/.codex/AGENTS.md" >> "$SYNC/codex/AGENTS.md" \
-            && mv "$HOME/.codex/AGENTS.md" "$HOME/.codex/AGENTS.md.premerge.bak"
+        # 기존 내용은 GLOBAL.md로 흡수 (sub는 보존만)
+        if [ -f "$HOME/.codex/AGENTS.md" ]; then
+            absorb_instruction_file "Codex 전역 지침" "$HOME/.codex/AGENTS.md"
+        fi
         ln -s "$SYNC/codex/AGENTS.md" "$HOME/.codex/AGENTS.md"
         echo "linked ~/.codex/AGENTS.md"
     fi
@@ -213,18 +240,11 @@ fi
 
 # 3.5. Antigravity 전역 지침 심링크 + 메모리 폴더 접근 권한 (작업 폴더 밖 쓰기는
 #      승인 대상이라 permissions.allow에 ~/agent-sync/memory를 넣어야 메모리 저장
-#      지시가 묻지 않고 동작한다). 기존 지침 파일은 2단계처럼 GLOBAL.md로 흡수
+#      지시가 묻지 않고 동작한다). 기존 지침 파일은 2단계처럼 흡수(sub는 .premerge.bak 보존만)
 if [ -d "$HOME/.gemini/antigravity-cli" ]; then
     target="$HOME/.gemini/config/AGENTS.md"
     if [ ! -L "$target" ] && [ -f "$target" ]; then
-        mkdir -p "$SYNC/memory/_global"
-        {
-            echo ""
-            echo "## 셋업 시 흡수된 기존 Antigravity 전역 지침 ($(hostname -s), $(date +%F))"
-            echo ""
-            cat "$target"
-        } >> "$SYNC/memory/_global/GLOBAL.md"
-        mv "$target" "$target.premerge.bak"
+        absorb_instruction_file "Antigravity 전역 지침" "$target"
     fi
     /usr/bin/python3 "$SYNC/setup/apply-antigravity-config.py"
 fi
@@ -318,6 +338,12 @@ if [ "$ROLE" = "main" ]; then
     echo ""
     echo "등록 창이 닫힌 뒤 기기를 추가하려면 main에서: ./setup-machine.sh --enroll"
 else
+    if [ "${#PENDING_ABSORB[@]}" -gt 0 ]; then
+        echo ""
+        echo "[할 일] 첫 동기화가 끝난 뒤 아래 보존 파일의 내용을 memory/_global/GLOBAL.md 에 병합하세요 (sub 는 GLOBAL.md 를 직접 만들지 않습니다):"
+        for f in "${PENDING_ABSORB[@]}"; do echo "  - $f"; done
+        echo ""
+    fi
     echo "main의 등록 창이 열려 있으면 자동 수락됩니다 (최대 ~1분)."
     echo "확인: syncthing cli show connections"
     echo "연결이 안 되면 main에서 실행: ./setup-machine.sh --accept $DEVICE_ID"

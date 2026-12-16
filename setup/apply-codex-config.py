@@ -14,6 +14,9 @@
 을 만들고(이미 있으면 보존), 임시 파일 + os.replace 로 원자적으로 쓴다 — Codex 가
 실행 중 이 파일을 자체 갱신하기 때문이다.
 
+Windows: 경로는 os.path.normpath 로 정규화해 기록하고, 기존 항목과의 비교는
+대소문자·구분자 차이를 무시한다.
+
 출력(한 줄): created / added / already ok / manual needed
 """
 import io
@@ -22,6 +25,13 @@ import re
 import shutil
 import sys
 import tempfile
+
+# 표현 못 하는 문자로 출력이 죽지 않게
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except Exception:
+        pass
 
 TABLE = "sandbox_workspace_write"
 KEY = "writable_roots"
@@ -138,7 +148,8 @@ def compute(text, path):
         if parsed is None:
             return "manual", text
         items, close = parsed
-        if any(os.path.normpath(it) == path for it in items):
+        if any(os.path.normcase(os.path.normpath(it)) == os.path.normcase(path)
+               for it in items):
             return "ok", text
         value = m.group(2)
         before = value[:close]
@@ -165,7 +176,8 @@ def main():
     codex_dir = os.path.join(home, ".codex")
     if not os.path.isdir(codex_dir):
         return 0
-    path = os.path.expanduser("~/agent-sync/memory")
+    # Windows에서 섞이는 경로 구분자 정규화 (안 하면 매 실행마다 중복 추가)
+    path = os.path.normpath(os.path.expanduser("~/agent-sync/memory"))
     cfg = os.path.join(codex_dir, "config.toml")
     real = os.path.realpath(cfg)
 

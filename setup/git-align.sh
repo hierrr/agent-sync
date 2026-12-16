@@ -57,7 +57,17 @@ fi
 # pushed, or a genuinely different untracked file origin also added) means
 # this machine has work that must never be silently destroyed -- leave it
 # alone.
-if ! git -C "$DIR" diff --quiet origin/main; then
+#
+# One exception: .stignore, which Syncthing never replicates. It is left out
+# of the comparison when HEAD is an ancestor of origin/main and the
+# working-tree .stignore equals HEAD.
+if git -C "$DIR" merge-base --is-ancestor HEAD origin/main 2>/dev/null &&
+        git -C "$DIR" diff --quiet HEAD -- .stignore 2>/dev/null; then
+    git -C "$DIR" diff --quiet origin/main -- . ':(exclude).stignore'
+else
+    git -C "$DIR" diff --quiet origin/main
+fi
+if [ $? -ne 0 ]; then
     git -C "$DIR" reset -q  # drop only the intent-to-add markers above
     exit 0
 fi

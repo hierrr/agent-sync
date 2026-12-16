@@ -102,6 +102,7 @@ chmod +x ~/agent-sync/setup/setup-machine.sh
 | Adding machines (within 60 min of main setup) | Prompt each machine's agent (include the main ID) |
 | Adding machines (later) | Same as above + **pass the sub's ID to the main agent** |
 | During each machine's setup (all machines) | Click **Allow** on the macOS "Syncthing local network" popup (once per machine) |
+| During a Windows machine's setup | Run PowerShell as Administrator (or enable Developer Mode) — no macOS-style popup; Windows may show a UAC prompt |
 | Anything else | Nothing — pairing, acceptance, and sync are fully automatic |
 
 ## How it works
@@ -118,9 +119,13 @@ chmod +x ~/agent-sync/setup/setup-machine.sh
   launchd re-applies automatically when the base changes.
 - **Global memory bootstrap**: setup on the first machine (main or solo)
   creates a skeleton `memory/_global/GLOBAL.md` (sub machines receive it via
-  cluster sync). If a `~/.claude/CLAUDE.md` existed before setup, its content
-  is absorbed into GLOBAL.md and the original is kept as `.premerge.bak` —
-  git-tracked files are never touched.
+  cluster sync). If a `~/.claude/CLAUDE.md` (or Codex / Antigravity
+  instruction file) existed before setup, on main/solo its content is absorbed
+  into GLOBAL.md under a heading and the original is kept as `.premerge.bak` —
+  git-tracked files are never touched. A **sub never writes GLOBAL.md** (a new
+  one created before the first sync would conflict with main's, and the shorter
+  copy can win): it only keeps the `.premerge.bak` and prints a reminder to merge
+  that content into GLOBAL.md after the first sync.
 - **Codex integration**: besides the `~/.codex/AGENTS.md` symlink, setup adds
   `~/agent-sync/memory` to `writable_roots` under `[sandbox_workspace_write]`
   in `~/.codex/config.toml` (Codex's sandbox blocks writes outside the working
@@ -169,7 +174,8 @@ chmod +x ~/agent-sync/setup/setup-machine.sh
 
 ## Requirements
 
-- macOS (for Windows, see the beta notes below)
+- macOS, or Windows 10/11 for the **sub** and **solo** roles (see
+  [Windows support](#windows-support) below)
 - Claude Code CLI (any install method — native installer, global npm, Homebrew, etc.;
   standard locations and the login-shell PATH are searched automatically).
   The native installer is recommended; an npm install can be switched over
@@ -249,28 +255,110 @@ changing Syncthing settings.
 `~/.claude/settings.json.pre-agent-sync.bak` (settings),
 `~/.claude/*.premerge.bak` (pre-symlink originals).
 
-## Windows support (beta)
+## Windows support
 
-There are no native scripts yet. For Windows machines we recommend
-**delegating the install to that machine's agent** — shell and permission
-environments vary too much, and an agent that can inspect the machine directly
-is the safer operator.
+Native Windows is supported for the **sub** and **solo** roles through
+`setup/setup-machine.ps1` (Windows PowerShell 5.1 or PowerShell 7). It does the
+same steps as the bash script, with Task Scheduler in place of launchd.
 
-Tell the agent: *"Read this README and the `setup/` sources, and using the
-mapping table below, build the equivalent setup on this Windows machine and
-verify each step."*
+**Requirements**
 
-| macOS component | Windows equivalent |
+- [Git for Windows](https://gitforwindows.org) — provides Git Bash. Claude Code
+  runs its hooks with it, and the scheduled jobs run the shell scripts with it.
+- Python 3 (python.org installer). The Microsoft Store `python3.exe`
+  placeholder does not count — the scripts probe for an interpreter that
+  really runs (`python3`, `python`, then `py -3`).
+- Permission to create file symlinks: turn on **Developer Mode** (Settings >
+  Privacy & security > For developers — no Administrator needed, setup creates
+  the links with the `CreateSymbolicLink` API), or run PowerShell **as Administrator**.
+  Setup checks this first and stops before changing anything if it can't.
+  (Directory links use junctions and need no special permission.) The firewall
+  rule below still needs Administrator; without it setup prints the command.
+- A logged-in desktop session: all scheduled jobs and Syncthing run as logon
+  tasks of the current user ("only when logged on").
+
+**Install** (PowerShell; `-MainAddress` is optional — use it when automatic LAN
+discovery is blocked on your network):
+
+```powershell
+git clone -c core.autocrlf=false https://github.com/hierrr/agent-sync.git "$env:USERPROFILE\agent-sync"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\agent-sync\setup\setup-machine.ps1" -Role sub -MainId <MAIN_ID> [-MainAddress tcp://<ip>:22000]
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\agent-sync\setup\setup-machine.ps1" -Role solo
+```
+
+As on macOS you can also hand `setup/HANDOFF-sub.md` / `HANDOFF-solo.md` to the
+agent on that machine; each has a Windows section with the commands and
+verification steps. The script is idempotent and can be re-run at any time.
+
+| macOS | Windows |
 |---|---|
-| `setup-machine.sh` (bash) | Equivalent logic in PowerShell |
-| launchd (watcher / nightly job) | Task Scheduler |
-| Syncthing menu bar app | winget / manual install (SyncTrayzor etc.) |
-| `~/.claude/*` symlinks | Enable Developer Mode, then symlinks (or junctions) |
-| SessionStart hook (bash+python3) | Git Bash recommended (otherwise the hook runs under PowerShell — needs porting) |
-| Path `~/agent-sync` | `%USERPROFILE%\agent-sync` (Claude Code expands `~/` on any OS) |
+| `setup-machine.sh` | `setup-machine.ps1` (`-Role sub` / `-Role solo`) |
+| `~/.claude/{agents,skills,commands}` symlinks | directory junctions into `~\agent-sync\claude\*` |
+| `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/config/AGENTS.md` (Antigravity) symlinks | file symlinks (need Developer Mode or Administrator); Antigravity only when `%USERPROFILE%\.gemini\antigravity-cli` exists, plus its `permissions.allow` rule via `apply-antigravity-config.py` |
+| settings watcher launchd | Task Scheduler `\agent-sync\settings-watch` — every 5 min, re-applies only when the SHA-256 of `settings.base.json` changed |
+| git-align watcher launchd (sub) | Task Scheduler `\agent-sync\git-align` — every 5 min, runs `git-align.sh` in Git Bash only when `.last-pull` changed; `post-merge` hook installed as on macOS |
+| nightly 04:30 launchd (solo) | Task Scheduler `\agent-sync\nightly-merge` — 04:30, catches up after a missed run |
+| Syncthing menu bar app | official release zip (latest tag read from the `github.com/.../releases/latest` redirect — no API rate limit), downloaded and checked **before** anything is changed: the zip's SHA-256 must match the release's `sha256sum.txt.asc` list (transfer integrity only — the list's PGP signature is not verified); installed to `%LOCALAPPDATA%\Programs\Syncthing`; starts at logon through Task Scheduler (`\agent-sync\syncthing`, log: `%LOCALAPPDATA%\Syncthing\syncthing.log`); inbound firewall rule for `syncthing.exe` on all profiles, **local subnet only** (to reach a main on another subnet **add** its address: `Set-NetFirewallRule -DisplayName 'agent-sync Syncthing' -RemoteAddress LocalSubnet,<subnet>` — do not set `Any`; re-running setup resets an `Any` rule back to `LocalSubnet`); same folder, LAN-only options and main pairing as macOS (an existing install is reused) |
+| SessionStart hooks (bash + python3) | unchanged — run by Git Bash |
 
-It's a beta: after building it, make sure every verification item in the
-HANDOFF documents passes.
+All scheduled jobs start through `setup/win-hidden.vbs` (`wscript.exe //B`), so
+no console window flashes. Their logs go to `setup/logs/` like on macOS
+(`settings-watch.log`, `git-align.log`, `merge.log`, plus `win-watch.log` for
+runner errors).
+
+**Not supported on Windows**
+
+- `-Role main`, `--accept`, `--enroll` — the enrollment window and accepting
+  devices are done on a macOS main. A Windows machine can only be a sub (or
+  solo).
+- The Syncthing self-healing watcher (`syncthing-heal.py`) — it depends on
+  macOS network tools. If a Windows sub loses its main after an IP change, pass
+  `-MainAddress` again (setup is idempotent) or fix the address in the Syncthing GUI.
+- The nightly job needs the PC awake at 04:30 with a logged-in session (the task
+  runs as the current user, "only when logged on"); it does not wake the PC.
+
+**Windows-specific notes**
+
+- Line endings: `.gitattributes` forces LF for `*.sh *.py *.json *.md *.plist
+  *.ps1 *.vbs` and normalizes every other text file (`* text=auto eol=lf`). Git for Windows' default `core.autocrlf=true` would check shell
+  scripts out as CRLF (`set -euo pipefail^M` fails in Git Bash) and Syncthing
+  would then copy those files to the macOS machines — hence `-c
+  core.autocrlf=false` in the clone command. Setup also checks: it stops before
+  changing anything if any `.sh`/`.py`/`settings.base.json` contains CR (re-clone
+  elsewhere with `core.autocrlf=false`; do not delete a folder that already
+  syncs), stops if `core.autocrlf=true` and `.gitattributes` is missing, and
+  otherwise sets `core.autocrlf=false` in the repo's `.git/config`.
+- Encoding: `setup-machine.ps1` is saved as **UTF-8 with BOM** (Windows
+  PowerShell 5.1 reads a BOM-less file as the ANSI code page and garbles the
+  Korean text); keep the BOM when editing on macOS (`head -c3
+  setup/setup-machine.ps1 | xxd` should show `efbbbf`). The other `.ps1` files
+  and the `.vbs` are ASCII-only. Files the setup writes (GLOBAL.md, settings,
+  hooks) are UTF-8 **without** BOM.
+- First sync of a sub: a freshly cloned sub meets the main's working tree for
+  the first time. If the main's tree differs from origin (uncommitted changes),
+  Syncthing creates `*.sync-conflict-*` copies and the newer mtime (the new
+  clone) can win. Commit and push on the main first (then `git pull` on the
+  sub), or make the sub's tracked files identical to the main's working tree,
+  before the first connection. Not automated.
+- Python scripts read/write UTF-8 explicitly (the Windows default code page
+  would garble the Korean text in the settings).
+- `git pull`: prefer pulling on a macOS machine. Files created on Windows may
+  not carry the executable bit, and a pull from Windows could record scripts as
+  non-executable; the other machines then receive them through Syncthing.
+- Undo, in this order (PowerShell):
+  1. Stop Syncthing: `Stop-ScheduledTask -TaskPath '\agent-sync\' -TaskName syncthing; Get-Process syncthing -ErrorAction SilentlyContinue | Stop-Process`
+  2. Remove the jobs: `Get-ScheduledTask -TaskPath '\agent-sync\' | Unregister-ScheduledTask -Confirm:$false`
+  3. Remove the firewall rule (Administrator): `Remove-NetFirewallRule -DisplayName 'agent-sync Syncthing'`
+  4. Remove the links **without touching their targets**: for the junctions use
+     `[System.IO.Directory]::Delete("$env:USERPROFILE\.claude\agents")`
+     (non-recursive: removes only the junction; same for `skills`, `commands`;
+     never `Remove-Item -Recurse` on a junction), for the file symlinks
+     `Remove-Item "$env:USERPROFILE\.claude\CLAUDE.md"` (same for
+     `.codex\AGENTS.md`, `.gemini\config\AGENTS.md`).
+  5. Restore the backups: rename each `*.premerge.bak` back, and copy
+     `settings.json.pre-agent-sync.bak` over `settings.json`.
+  The Syncthing install (`%LOCALAPPDATA%\Programs\Syncthing`) and its config
+  (`%LOCALAPPDATA%\Syncthing`) can then be deleted if you no longer need them.
 
 ## Folder layout
 
@@ -286,7 +374,7 @@ HANDOFF documents passes.
 │   └── settings.base.json     # shared settings (SessionStart hook, autoDreamEnabled, ...)
 ├── antigravity/AGENTS.md      # Antigravity global instructions
 ├── codex/AGENTS.md            # Codex global instructions
-└── setup/                     # setup scripts, launchd definitions, agent handoff docs
+└── setup/                     # setup scripts (bash/launchd, PowerShell/Task Scheduler), agent handoff docs
 ```
 
 ## License

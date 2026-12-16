@@ -6,4 +6,9 @@
 /claude/madison
 // Claude Code 스킬 동기화 라운드 마커 — 기기마다 제각각 쓰는 상태 파일이라 복제하면 충돌만 생김 (2026-10-08)
 .last-complete-round
+// 같은 스킬 동기화의 기기별 목록 — lastUpdated 시각이 기기마다 달라 복제하면 매번 충돌 사본이 생김 (2026-12-16)
+/claude/skills/synced/*/manifest.json
 .DS_Store
+// Windows 탐색기가 폴더마다 만드는 잡파일 — 기기별 상태이므로 복제하지 않음 ((?d)는 이게 남아 있어도 폴더 삭제가 막히지 않게 함)
+(?d)Thumbs.db
+(?d)desktop.ini
