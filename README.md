@@ -149,7 +149,9 @@ chmod +x ~/agent-sync/setup/setup-machine.sh
   instruction file is left alone, so re-run setup). The instructions tell
   Antigravity not to use its own memory feature — if `/config` shows a Memory
   item, keep it turned off.
-- **Nightly maintenance** (main and solo, 4:30 AM): first merges Syncthing
+- **Nightly maintenance** (main and solo, 4:30 AM): first fast-forwards to new
+  commits (skipped when a tracked file is modified or a local commit exists)
+  and signals the subs to realign, next merges Syncthing
   conflicts caused by two machines editing the same file at once — memory
   indexes as a union, agent/skill definitions via a headless LLM call
   (originals preserved in `setup/logs/conflict-archive/`) — then runs a
@@ -211,8 +213,11 @@ The machine that runs the 4:30 AM maintenance only works if these hold:
   aligns to it automatically (a post-merge hook broadcasts a sentinel that
   triggers a watcher on every machine, with a session-start check and the
   nightly job as fallbacks), so there's no manual `git reset` to run on the
-  other machines. Still commit only from one managed machine, and only when
-  you've improved the scripts.
+  other machines. Even without a pull, main and solo machines fast-forward to
+  new commits during nightly maintenance. A commit that changes scheduled jobs
+  or links takes effect only after re-running setup on each machine. Still
+  commit only from one managed machine, and only when you've improved the
+  scripts.
 
 ## Troubleshooting
 

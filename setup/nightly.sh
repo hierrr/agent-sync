@@ -11,7 +11,20 @@ export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+before=$(git -C "$DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
 "$DIR/setup/git-align.sh"
+# main and solo get no content via Syncthing: fast-forward unless there is local work
+if [ -n "$before" ] &&
+        git -C "$DIR" merge-base --is-ancestor HEAD origin/main 2>/dev/null &&
+        git -C "$DIR" diff --quiet HEAD 2>/dev/null &&
+        git -C "$DIR" diff --cached --quiet 2>/dev/null; then
+    git -C "$DIR" merge -q --ff-only origin/main >/dev/null 2>&1 || true
+fi
+after=$(git -C "$DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
+# git-align's reset runs no post-merge hook: signal the subs
+if [ -n "$before" ] && [ "$before" != "$after" ]; then
+    date +%s > "$DIR/.last-pull"
+fi
 
 # Pick a python that really runs (on Windows "python3" may be the Store placeholder)
 PYCMD=()
