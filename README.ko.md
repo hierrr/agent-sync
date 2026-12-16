@@ -2,7 +2,7 @@
 
 [English](README.md) · **한국어**
 
-여러 대의 컴퓨터에서 LLM CLI 에이전트(Claude Code, Codex)를 쓰면 기기마다
+여러 대의 컴퓨터에서 LLM CLI 에이전트(Claude Code, Codex, Antigravity)를 쓰면 기기마다
 메모리·설정이 따로 쌓입니다. agent-sync는 이를 `~/agent-sync` 폴더 하나로 모아
 전 기기에 실시간 동기화합니다 — **어떤 기기에서 작업하든 에이전트가 같은 기억과
 같은 설정으로 동작합니다.** 기기가 한 대라면 **solo 모드**로 동기화 없이
@@ -28,6 +28,7 @@
 | Claude Code 공유 설정 | `claude/settings.base.json`을 각 기기의 `~/.claude/settings.json`에 자동 병합 (기기 고유 항목은 보존) |
 | 개인 에이전트·스킬·커맨드 | `~/.claude/agents` 등 심링크 — 기기 간 동기화, git 배포에는 미포함 |
 | Codex 전역 지침 | `~/.codex/AGENTS.md` 심링크 — 같은 메모리 폴더를 읽고 쓰도록 안내하며, 셋업이 Codex 샌드박스 쓰기 권한(`writable_roots`)도 함께 설정 |
+| Antigravity 전역 지침 | `~/.gemini/config/AGENTS.md` 심링크 — 같은 메모리 폴더를 읽고 쓰도록 안내하며, 셋업이 작업 폴더 밖 메모리 폴더 접근 권한(`permissions.allow`)도 함께 설정 |
 
 참고: `autoMemoryDirectory`는 커밋된 `.claude/settings.json`에서는 보안상 무시되기
 때문에, 훅이 기기마다 `settings.local.json`을 자동 생성하는 방식이 유일한 방법입니다.
@@ -114,6 +115,17 @@ chmod +x ~/agent-sync/setup/setup-machine.sh
   백업하며, 확신할 수 없는 형태(여러 줄 배열 등)는 건드리지 않고 수동 추가를
   안내합니다. Codex 자체 메모리 기능(memories)은 꺼둔 상태 유지를 권장합니다 —
   켜면 agent-sync와 별개의 두 번째 메모리가 생깁니다.
+- **Antigravity 연동**: `~/.gemini/config/AGENTS.md` 심링크에 더해,
+  `~/.gemini/antigravity-cli/settings.json`의 `permissions.allow`에
+  `write_file(<~/agent-sync/memory 절대경로>)`를 추가합니다 (Antigravity는 작업 폴더 밖
+  쓰기를 승인 대상으로 보아, 이 규칙이 없으면 다른 저장소에서 연 세션의 메모리 저장이
+  막히거나 매번 묻습니다). 내용을 바꿀 때만 최초 1회 `settings.json.pre-agent-sync.bak`으로
+  백업하며, 확신할 수 없는 형태는 건드리지 않고 수동 추가를 안내합니다. 지침 파일 크기
+  제한(24KB) 때문에 `GLOBAL.md`를 임포트하지 않고, 세션 시작 때 읽도록 지침에서
+  안내합니다. Antigravity를 셋업 뒤에 설치한 기기는 다음 Claude Code 세션 시작 훅이
+  연결을 보충합니다 (기존 지침 파일이 있으면 건드리지 않으므로 셋업을 다시 실행).
+  Antigravity 자체 메모리 기능은 쓰지 않도록 지침에 명시했습니다 — `/config`에 Memory
+  항목이 보이면 꺼둔 상태 유지를 권장합니다.
 - **새벽 유지보수** (main·solo, 4:30): 먼저 두 기기가 같은 파일을 동시에 수정해 생긴
   Syncthing 충돌을 병합하고 — 메모리 인덱스는 합집합, 에이전트·스킬 정의는
   headless LLM 호출로 병합(원본은 `setup/logs/conflict-archive/`에 보존) — 이어서
@@ -237,6 +249,7 @@ syncthing cli show connections       # connected: true 항목이 있어야 함
 │   ├── agents|skills|commands/  # 개인 커스텀 (Syncthing 전용, git 미포함)
 │   ├── hooks/ensure-automemory.sh
 │   └── settings.base.json     # 공유 설정 (SessionStart 훅, autoDreamEnabled 등)
+├── antigravity/AGENTS.md      # Antigravity 전역 지침
 ├── codex/AGENTS.md            # Codex 전역 지침
 └── setup/                     # 셋업 스크립트, launchd 정의, 에이전트용 지시서
 ```

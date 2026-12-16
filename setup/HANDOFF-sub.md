@@ -30,6 +30,9 @@
      가 `CODEX_MEM_WRITE_OK`를 출력하는지 (모델 호출 없음). codex 미설치 기기는 건너뜀
    - (codex 설치 기기만 해당) `codex features list | grep '^memories '` 가 `false`인지 —
      agent-sync와 별개의 이중 메모리 방지. true면 바꾸지 말고 사용자에게 보고만
+   - (Antigravity 설치 기기만 해당) `ls -l ~/.gemini/config/AGENTS.md` 가 `~/agent-sync/antigravity/AGENTS.md` 를 가리키고,
+     `grep -c 'write_file(.*agent-sync/memory)' ~/.gemini/antigravity-cli/settings.json` 이 `1` 인지.
+     Antigravity 미설치 기기는 건너뜀
 4. **연결 확인** (main 등록 창이 열려 있으면 1~2분 내 자동 수락됨):
    `syncthing cli show connections` 에서 main이 connected 인지. 2분 정도 기다렸다
    재확인해도 된다.

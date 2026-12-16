@@ -2,7 +2,7 @@
 
 **English** · [한국어](README.ko.md)
 
-Run LLM CLI agents (Claude Code, Codex) on more than one computer and each
+Run LLM CLI agents (Claude Code, Codex, Antigravity) on more than one computer and each
 machine accumulates its own memory and settings. agent-sync gathers all of it
 into a single `~/agent-sync` folder and syncs it across every machine in real
 time — **whichever machine you work on, your agent runs with the same memory
@@ -30,6 +30,7 @@ gives you the cross-agent unification without any syncing.
 | Shared Claude Code settings | `claude/settings.base.json` is auto-merged into each machine's `~/.claude/settings.json` (machine-specific entries preserved) |
 | Personal agents · skills · commands | `~/.claude/agents` etc. are symlinks — synced across machines, not distributed via git |
 | Codex global instructions | `~/.codex/AGENTS.md` symlink — points Codex at the same memory folder; setup also grants Codex's sandbox write access to it (`writable_roots`) |
+| Antigravity global instructions | `~/.gemini/config/AGENTS.md` symlink — points Antigravity at the same memory folder; setup also grants it access to that folder outside the working folder (`permissions.allow`) |
 
 Note: `autoMemoryDirectory` is ignored for security reasons when set in a
 committed `.claude/settings.json`, so a hook generating `settings.local.json`
@@ -129,6 +130,20 @@ chmod +x ~/agent-sync/setup/setup-machine.sh
   printing a manual-edit notice instead. Keep Codex's own memory feature
   (memories) turned off — enabling it creates a second memory separate from
   agent-sync.
+- **Antigravity integration**: besides the `~/.gemini/config/AGENTS.md` symlink,
+  setup adds `write_file(<absolute path of ~/agent-sync/memory>)` to
+  `permissions.allow` in `~/.gemini/antigravity-cli/settings.json` (Antigravity
+  treats writes outside the working folder as needing approval, so without this
+  rule memory saving from a session opened in another repo is blocked or asks
+  every time). It backs up to `settings.json.pre-agent-sync.bak` once, only when
+  it actually changes the file, and leaves shapes it can't edit safely untouched,
+  printing a manual-edit notice instead. Because of the instruction file size
+  limit (24 KB), `GLOBAL.md` is not imported; the instructions tell the agent to
+  read it at session start. On a machine where Antigravity was installed after
+  setup, the next Claude Code session-start hook completes the link (an existing
+  instruction file is left alone, so re-run setup). The instructions tell
+  Antigravity not to use its own memory feature — if `/config` shows a Memory
+  item, keep it turned off.
 - **Nightly maintenance** (main and solo, 4:30 AM): first merges Syncthing
   conflicts caused by two machines editing the same file at once — memory
   indexes as a union, agent/skill definitions via a headless LLM call
@@ -269,6 +284,7 @@ HANDOFF documents passes.
 │   ├── agents|skills|commands/  # personal customizations (Syncthing-only, not in git)
 │   ├── hooks/ensure-automemory.sh
 │   └── settings.base.json     # shared settings (SessionStart hook, autoDreamEnabled, ...)
+├── antigravity/AGENTS.md      # Antigravity global instructions
 ├── codex/AGENTS.md            # Codex global instructions
 └── setup/                     # setup scripts, launchd definitions, agent handoff docs
 ```

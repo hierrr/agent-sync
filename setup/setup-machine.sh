@@ -211,6 +211,24 @@ if [ -d "$HOME/.codex" ]; then
     /usr/bin/python3 "$SYNC/setup/apply-codex-config.py"
 fi
 
+# 3.5. Antigravity 전역 지침 심링크 + 메모리 폴더 접근 권한 (작업 폴더 밖 쓰기는
+#      승인 대상이라 permissions.allow에 ~/agent-sync/memory를 넣어야 메모리 저장
+#      지시가 묻지 않고 동작한다). 기존 지침 파일은 2단계처럼 GLOBAL.md로 흡수
+if [ -d "$HOME/.gemini/antigravity-cli" ]; then
+    target="$HOME/.gemini/config/AGENTS.md"
+    if [ ! -L "$target" ] && [ -f "$target" ]; then
+        mkdir -p "$SYNC/memory/_global"
+        {
+            echo ""
+            echo "## 셋업 시 흡수된 기존 Antigravity 전역 지침 ($(hostname -s), $(date +%F))"
+            echo ""
+            cat "$target"
+        } >> "$SYNC/memory/_global/GLOBAL.md"
+        mv "$target" "$target.premerge.bak"
+    fi
+    /usr/bin/python3 "$SYNC/setup/apply-antigravity-config.py"
+fi
+
 # 4. 공유 base 설정을 이 머신의 ~/.claude/settings.json 에 병합
 #    (SessionStart 훅 + autoDreamEnabled; permissions 등 머신 로컬 항목은 보존)
 /usr/bin/python3 "$SYNC/setup/apply-settings.py"

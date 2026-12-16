@@ -3,7 +3,7 @@
 이 문서는 **이 기기에서 실행되는 에이전트**가 수행한다. 스크립트가 작업을 하고,
 에이전트는 실행·검증·사용자 안내를 담당한다. 시스템 개요는 README.md 참고.
 
-solo는 단일 기기 모드다: 한 기기 안에서 여러 에이전트(Claude Code, Codex)의
+solo는 단일 기기 모드다: 한 기기 안에서 여러 에이전트(Claude Code, Codex, Antigravity)의
 메모리·설정 통합과 새벽 메모리 유지보수만 설치하고, Syncthing과 기기 간 동기화
 구성은 설치하지 않는다.
 
@@ -34,6 +34,9 @@ solo는 단일 기기 모드다: 한 기기 안에서 여러 에이전트(Claude
      가 `CODEX_MEM_WRITE_OK`를 출력하는지 (모델 호출 없음). codex 미설치 기기는 건너뜀
    - (codex 설치 기기만 해당) `codex features list | grep '^memories '` 가 `false`인지 —
      agent-sync와 별개의 이중 메모리 방지. true면 바꾸지 말고 사용자에게 보고만
+   - (Antigravity 설치 기기만 해당) `ls -l ~/.gemini/config/AGENTS.md` 가 `~/agent-sync/antigravity/AGENTS.md` 를 가리키고,
+     `grep -c 'write_file(.*agent-sync/memory)' ~/.gemini/antigravity-cli/settings.json` 이 `1` 인지.
+     Antigravity 미설치 기기는 건너뜀
    - 운영 전제 점검 (읽기 전용 — 결과를 사용자에게 보고, 변경은 사용자 결정):
      - `pmset -g custom | grep -E "^ *sleep"` — 04:30에 깨어 있으려면 sleep 0(또는
        pmset repeat 예약)이어야 함

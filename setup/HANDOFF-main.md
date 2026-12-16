@@ -34,6 +34,9 @@ main은 클러스터의 허브 1대다 (신규 기기 수락 + 새벽 유지보�
      가 `CODEX_MEM_WRITE_OK`를 출력하는지 (모델 호출 없음). codex 미설치 기기는 건너뜀
    - (codex 설치 기기만 해당) `codex features list | grep '^memories '` 가 `false`인지 —
      agent-sync와 별개의 이중 메모리 방지. true면 바꾸지 말고 사용자에게 보고만
+   - (Antigravity 설치 기기만 해당) `ls -l ~/.gemini/config/AGENTS.md` 가 `~/agent-sync/antigravity/AGENTS.md` 를 가리키고,
+     `grep -c 'write_file(.*agent-sync/memory)' ~/.gemini/antigravity-cli/settings.json` 이 `1` 인지.
+     Antigravity 미설치 기기는 건너뜀
    - 운영 전제 점검 (읽기 전용 — 결과를 사용자에게 보고, 변경은 사용자 결정):
      - `pmset -g custom | grep -E "^ *sleep"` — 04:30에 깨어 있으려면 sleep 0(또는
        pmset repeat 예약)이어야 함

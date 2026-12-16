@@ -4,6 +4,8 @@
 # (checked-in .claude/settings.json is ignored for this key), so each machine
 # generates the local file deterministically from the repo folder name.
 set -u
+# Link Antigravity too when it was installed after setup
+/usr/bin/python3 "$HOME/agent-sync/setup/apply-antigravity-config.py" >/dev/null 2>&1 || true
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 name=$(basename "$root")
 mkdir -p "$root/.claude"
