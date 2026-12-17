@@ -263,7 +263,7 @@ macOS와 마찬가지로 그 기기의 에이전트에게 `setup/HANDOFF-sub.md`
 | settings 감시 launchd | 작업 스케줄러 `\agent-sync\settings-watch` — 5분마다 확인, `settings.base.json`의 SHA-256이 바뀐 경우에만 재적용 |
 | git-align 감시 launchd (sub) | 작업 스케줄러 `\agent-sync\git-align` — 5분마다 확인, `.last-pull`이 바뀐 경우에만 Git Bash로 `git-align.sh` 실행. `post-merge` 훅은 macOS와 동일하게 설치 |
 | 새벽 4:30 launchd (solo) | 작업 스케줄러 `\agent-sync\nightly-merge` — 04:30, 놓친 실행은 가능해지는 때 보충 |
-| Syncthing 메뉴바 앱 | 공식 릴리스 zip (최신 태그는 `github.com/.../releases/latest` 리다이렉트에서 읽어 API 한도 문제 없음). **시스템을 바꾸기 전에** 내려받아 zip의 SHA-256이 릴리스의 `sha256sum.txt.asc` 목록과 일치하는지 확인(전송 무결성만 확인 — 목록의 PGP 서명은 검증하지 않음) 후 `%LOCALAPPDATA%\Programs\Syncthing`에 설치, 로그온 시 작업 스케줄러(`\agent-sync\syncthing`, 로그 `%LOCALAPPDATA%\Syncthing\syncthing.log`)로 자동 시작, `syncthing.exe` 인바운드 방화벽 허용(모든 프로필, **같은 서브넷만** — 다른 서브넷의 main에 닿으려면 `Any`로 바꾸지 말고 주소를 **추가**: `Set-NetFirewallRule -DisplayName 'agent-sync Syncthing' -RemoteAddress LocalSubnet,<서브넷>`. 셋업을 다시 실행하면 `Any` 규칙은 `LocalSubnet`으로 되돌아갑니다), 폴더·내부망 전용 옵션·main 페어링은 macOS와 동일 (이미 설치돼 있으면 재사용) |
+| Syncthing 메뉴바 앱 | 공식 릴리스 zip (최신 태그는 `github.com/.../releases/latest` 리다이렉트에서 읽어 API 한도 문제 없음). **시스템을 바꾸기 전에** 내려받아 zip의 SHA-256이 릴리스의 `sha256sum.txt.asc` 목록과 일치하는지 확인(전송 무결성만 확인 — 목록의 PGP 서명은 검증하지 않음) 후 `%LOCALAPPDATA%\Programs\Syncthing`에 설치, 로그온 시 작업 스케줄러(`\agent-sync\syncthing`, 로그 `%LOCALAPPDATA%\Syncthing\syncthing.log`)로 자동 시작, `syncthing.exe` 인바운드 방화벽 허용(모든 프로필, **같은 서브넷만** — 다른 서브넷의 main에 닿으려면 `Any`로 바꾸지 말고 주소를 **추가**: `Set-NetFirewallRule -DisplayName 'agent-sync Syncthing' -RemoteAddress LocalSubnet,<서브넷>`. 셋업을 다시 실행하면 `Any` 규칙은 `LocalSubnet`으로 되돌아갑니다), 폴더(**권한 무시** 켬 — 아래 참고 사항)·내부망 전용 옵션·main 페어링은 macOS와 동일 (이미 설치돼 있으면 재사용) |
 | SessionStart 훅 (bash+python3) | 변경 없음 — Git Bash가 실행 |
 
 모든 예약 작업은 `setup/win-hidden.vbs`(`wscript.exe //B`)를 거쳐 실행되므로 콘솔 창이
@@ -298,6 +298,18 @@ macOS와 마찬가지로 그 기기의 에이전트에게 `setup/HANDOFF-sub.md`
   다르면(미커밋 변경) Syncthing이 `*.sync-conflict-*` 사본을 만들고, 수정 시각이 더 새로운 쪽(방금
   clone한 sub)이 이길 수 있습니다. 첫 연결 전에 main에서 먼저 커밋·push(sub에서 `git pull`)하거나,
   sub의 추적 파일을 main 작업 트리와 같게 맞추세요. 자동화하지 않습니다.
+- 파일 권한: Windows에는 실행 권한 비트가 없어, Windows의 Syncthing은 처음 동기화하는 파일의 권한을
+  확장자로 꾸며 보냅니다 (`.py`·`.vbs` 등 `PATHEXT` 확장자는 755, `.sh` 포함 나머지는 644). 방금 clone한
+  sub의 수정 시각이 더 새로워 첫 동기화에서 macOS main이 그 권한을 받으면, `.sh` 스크립트의 실행 권한이
+  빠져 이를 실행하는 SessionStart 훅이 실패하고 git은 작업 트리를 수정된 것으로 봅니다. 그 뒤에도
+  Windows에서 다시 써진 `.py`·`.vbs`(git 정렬은 커밋이 건드린 파일을 모두 다시 씁니다)에는 실행 권한이
+  붙습니다. 그래서 셋업은 Windows 쪽 폴더를 Syncthing의 **권한 무시(Ignore Permissions)** 로 만들고,
+  이미 있는 폴더는 다시 실행할 때 켭니다. Windows 쪽에만 켜며, macOS 기기끼리는 권한을 그대로
+  주고받습니다. 직접 챙길 것 두 가지:
+  - 권한 무시를 켠 대가: Windows에서 실행 스크립트의 **내용**을 고치면 macOS 기기에서 실행 권한이
+    빠집니다 (그 파일이 기본 권한으로 다시 써짐). macOS에서 고치거나, 고친 뒤 macOS에서 `chmod +x` 하세요.
+  - Windows sub를 붙인 직후 main에서 `git status --short`를 확인하세요. `git diff --summary`에
+    `mode change`가 보이면 각 파일을 옛 모드대로 `chmod` 하세요.
 - Python 스크립트는 UTF-8을 명시해 읽고 씁니다 (Windows 기본 코드페이지로는 설정의 한글이 깨집니다).
 - `git pull`은 macOS 기기에서 하는 것을 권장합니다. Windows에서 만든 파일은 실행 권한 비트가 없을 수 있어,
   Windows발 pull이 스크립트를 비실행 상태로 기록할 수 있습니다 (다른 기기는 Syncthing으로 받음).

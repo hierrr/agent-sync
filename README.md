@@ -303,7 +303,7 @@ verification steps. The script is idempotent and can be re-run at any time.
 | settings watcher launchd | Task Scheduler `\agent-sync\settings-watch` — every 5 min, re-applies only when the SHA-256 of `settings.base.json` changed |
 | git-align watcher launchd (sub) | Task Scheduler `\agent-sync\git-align` — every 5 min, runs `git-align.sh` in Git Bash only when `.last-pull` changed; `post-merge` hook installed as on macOS |
 | nightly 04:30 launchd (solo) | Task Scheduler `\agent-sync\nightly-merge` — 04:30, catches up after a missed run |
-| Syncthing menu bar app | official release zip (latest tag read from the `github.com/.../releases/latest` redirect — no API rate limit), downloaded and checked **before** anything is changed: the zip's SHA-256 must match the release's `sha256sum.txt.asc` list (transfer integrity only — the list's PGP signature is not verified); installed to `%LOCALAPPDATA%\Programs\Syncthing`; starts at logon through Task Scheduler (`\agent-sync\syncthing`, log: `%LOCALAPPDATA%\Syncthing\syncthing.log`); inbound firewall rule for `syncthing.exe` on all profiles, **local subnet only** (to reach a main on another subnet **add** its address: `Set-NetFirewallRule -DisplayName 'agent-sync Syncthing' -RemoteAddress LocalSubnet,<subnet>` — do not set `Any`; re-running setup resets an `Any` rule back to `LocalSubnet`); same folder, LAN-only options and main pairing as macOS (an existing install is reused) |
+| Syncthing menu bar app | official release zip (latest tag read from the `github.com/.../releases/latest` redirect — no API rate limit), downloaded and checked **before** anything is changed: the zip's SHA-256 must match the release's `sha256sum.txt.asc` list (transfer integrity only — the list's PGP signature is not verified); installed to `%LOCALAPPDATA%\Programs\Syncthing`; starts at logon through Task Scheduler (`\agent-sync\syncthing`, log: `%LOCALAPPDATA%\Syncthing\syncthing.log`); inbound firewall rule for `syncthing.exe` on all profiles, **local subnet only** (to reach a main on another subnet **add** its address: `Set-NetFirewallRule -DisplayName 'agent-sync Syncthing' -RemoteAddress LocalSubnet,<subnet>` — do not set `Any`; re-running setup resets an `Any` rule back to `LocalSubnet`); same folder (with **Ignore Permissions** on — see the notes below), LAN-only options and main pairing as macOS (an existing install is reused) |
 | SessionStart hooks (bash + python3) | unchanged — run by Git Bash |
 
 All scheduled jobs start through `setup/win-hidden.vbs` (`wscript.exe //B`), so
@@ -345,6 +345,25 @@ runner errors).
   clone) can win. Commit and push on the main first (then `git pull` on the
   sub), or make the sub's tracked files identical to the main's working tree,
   before the first connection. Not automated.
+- File permissions: Windows has no executable bit, so for files it has not
+  synced before its Syncthing derives the mode from the file extension
+  (extensions in `PATHEXT`, e.g. `.py` and `.vbs`, are sent as 755; everything
+  else, `.sh` included, as 644). A freshly cloned sub has the newer mtime, so
+  on the first sync a macOS main would take those modes: the `.sh` scripts lose
+  their executable bit (the SessionStart hooks that run them fail) and git sees
+  the tree as modified. Afterwards a `.py`/`.vbs` file rewritten on Windows
+  (git alignment rewrites every file a commit touched) would gain the bit
+  again. Setup therefore creates the Windows folder with Syncthing's **Ignore
+  Permissions** on, and turns it on when re-run on an existing folder. It is
+  set on the Windows side only; macOS machines keep exchanging modes with each
+  other. Two things remain manual:
+  - The cost of Ignore Permissions: editing the **content** of an executable
+    script on Windows drops its executable bit on the macOS machines (the file
+    is rewritten there with the default mode). Edit such scripts on macOS, or
+    `chmod +x` them on macOS afterwards.
+  - Right after a Windows sub is attached, run `git status --short` on the
+    main. If `git diff --summary` lists `mode change` lines, `chmod` each file
+    back to its old mode.
 - Python scripts read/write UTF-8 explicitly (the Windows default code page
   would garble the Korean text in the settings).
 - `git pull`: prefer pulling on a macOS machine. Files created on Windows may

@@ -67,6 +67,9 @@ main은 클러스터의 허브 1대다 (신규 기기 수락 + 새벽 유지보�
   사용자에게 허용을 요청할 것 — 허용 없이는 내부망 직결이 차단되어 동기화가 안 된다
   (동기화는 내부망 전용이라 릴레이 우회도 없음). 팝업을 놓쳤으면 시스템 설정 >
   개인정보 보호 및 보안 > 로컬 네트워크에서 Syncthing을 켠다.
+- Windows 서브 기기가 처음 붙은 뒤에는 `git -C ~/agent-sync status --short` 를 확인한다.
+  `git diff --summary` 에 `mode change` 가 보이면 Windows 쪽 권한이 넘어온 것이니 각 파일을
+  옛 모드대로 `chmod` 한다 (README의 Windows 지원 절 참고).
 - `setup/` 안의 스크립트를 수정하지 않는다 (전 기기가 동일 파일 공유).
 - `~/.claude/settings.json.pre-agent-sync.bak`, `*.premerge.bak` 은 롤백용 백업 — 지우지 말 것.
 - 기존 `~/.claude/projects/*/memory/` 는 원본 보존용으로 건드리지 않는다.

@@ -715,11 +715,13 @@ if (-not $apiReady) {
 
 # 폴더 등록 + 버전 관리
 if ((Get-Lines (Invoke-ST @('config', 'folders', 'list'))) -notcontains 'agent-sync') {
-    $r = Invoke-ST @('config', 'folders', 'add', '--id', 'agent-sync', '--label', 'agent-sync', '--path', $Sync)
+    $r = Invoke-ST @('config', 'folders', 'add', '--id', 'agent-sync', '--label', 'agent-sync', '--path', $Sync, '--ignore-perms')
     if ($r.ExitCode -ne 0) { Stop-Setup ("폴더 등록 실패:`n" + $r.Output) }
     Write-Info 'added Syncthing folder agent-sync'
 }
 [void](Invoke-ST @('config', 'folders', 'agent-sync', 'versioning', 'type', 'set', 'staggered'))
+# 권한 무시: Windows가 확장자로 꾸민 권한이 macOS의 실행 권한을 덮어쓰지 않게
+[void](Invoke-ST @('config', 'folders', 'agent-sync', 'ignore-perms', 'set', 'true'))
 
 # 내부망 전용: 릴레이·글로벌 디스커버리·NAT 매핑을 끄고 LAN 디스커버리만 사용
 [void](Invoke-ST @('config', 'options', 'relays-enabled', 'set', 'false'))

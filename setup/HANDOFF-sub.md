@@ -132,6 +132,14 @@ Windows에서만 알아둘 점:
   (셋업을 다시 실행하면 `Any` 규칙은 `LocalSubnet`으로 되돌아가지만, `LocalSubnet`을 포함한 목록은 유지된다).
 - Syncthing 로그: `%LOCALAPPDATA%\Syncthing\syncthing.log` (창 없이 실행되므로 문제 시 먼저 본다).
 - `git pull`은 macOS 기기에서 하는 것을 권장한다. Windows에서 만든 파일은 실행 권한 비트가 없을 수 있다.
+- Syncthing 폴더는 **권한 무시(ignorePerms)** 로 만들어진다(이미 있는 폴더는 셋업을 다시 실행할 때 켜진다).
+  Windows의 Syncthing은 처음 동기화하는 파일의 실행 권한을 확장자로 꾸며 보내고(`.py`·`.vbs` 등 `PATHEXT`
+  확장자는 755, `.sh` 포함 나머지는 644), 방금 clone한 sub의 수정 시각이 더 새로워 첫 동기화에서 macOS main의
+  실행 권한이 뒤바뀌기 때문이다. 그 뒤에도 Windows에서 다시 써진 `.py`·`.vbs`에는 실행 권한이 붙는다.
+- 권한 무시를 켠 대가: Windows에서 실행 스크립트의 **내용**을 고치면 macOS 쪽에서 실행 권한이 빠진다.
+  macOS에서 고치거나, 고친 뒤 macOS에서 `chmod +x` 한다.
+- sub를 붙인 직후 main에서 `git status --short`를 확인하도록 사용자에게 전달한다. `git diff --summary`에
+  `mode change`가 보이면 각 파일을 옛 모드대로 `chmod` 한다.
 - 자가 복구 감시(syncthing-heal)는 Windows 미지원이다. main의 IP가 바뀌어 끊기면
   `-MainAddress`를 넣어 셋업을 다시 실행한다.
 - 예약 작업은 창 없이(`win-hidden.vbs`) 실행되며 로그는 `~\agent-sync\setup\logs\` 에 쌓인다.
